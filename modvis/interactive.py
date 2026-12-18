@@ -159,3 +159,57 @@ def update_column(artists, step):
     if artists["marker"] is not None:
         artists["marker"].set_xdata([t, t])
     artists["title"].set_text(_title(t, artists["time_unit"]))
+
+
+def interactive_column(vis, vis_surface=None, **kwargs):
+    """Show the column profile with a time slider (for Jupyter / VS Code).
+
+    Takes the same keyword arguments as ``draw_column``.  Drag the slider to
+    move through the output times; the profile, the time marker and the title
+    follow.
+
+    Example (06 1D column notebook)::
+
+        vis = ats_xdmf.VisFile("runs/baseline", output_time_unit="d")
+        vis.loadMesh(columnar=True)
+        vis_surf = ats_xdmf.VisFile("runs/baseline", domain="surface",
+                                    output_time_unit="d")
+        fig, slider = interactive_column(vis, vis_surf,
+                                         xlabel="saturation [-]")
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+    slider : ipywidgets.IntSlider
+    """
+    try:
+        import ipywidgets as widgets
+        from IPython import get_ipython
+        from IPython.display import display
+    except ImportError:
+        raise ImportError("interactive_column needs ipywidgets: "
+                          "pip install ipywidgets") from None
+
+    fig, artists = draw_column(vis, vis_surface, **kwargs)
+    # With the inline backend a shown figure does not redraw itself, so the
+    # figure is shown inside an Output widget and re-shown on each change.
+    plt.close(fig)
+    out = widgets.Output()
+    slider = widgets.IntSlider(min=0, max=len(artists["times"]) - 1,
+                               value=kwargs.get("step", 0), description="step",
+                               continuous_update=True)
+
+    def _show():
+        with out:
+            out.clear_output(wait=True)
+            display(fig)
+
+    def _on_change(change):
+        update_column(artists, change["new"])
+        _show()
+
+    slider.observe(_on_change, names="value")
+    if get_ipython() is not None:
+        _show()
+        display(widgets.VBox([slider, out]))
+    return fig, slider

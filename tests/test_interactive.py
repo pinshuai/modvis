@@ -127,5 +127,32 @@ class TestColumnCore(unittest.TestCase):
         self.assertIn("1 column", str(cm.exception))
 
 
+class TestSlider(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_slider_range_and_update(self):
+        from modvis.interactive import interactive_column
+        vis = FakeVis()
+        fig, slider = interactive_column(vis, FakeSurf())
+        self.assertEqual(slider.max, 4)
+        slider.value = 2
+        values = vis.getArray("saturation_liquid")[:, 0, :]
+        np.testing.assert_allclose(fig.axes[0].lines[1].get_xdata(), values[2])
+
+    def test_missing_ipywidgets_message(self):
+        import importlib
+        import sys
+        from unittest import mock
+        import modvis.interactive as mi
+        with mock.patch.dict(sys.modules, {"ipywidgets": None}):
+            importlib.reload(mi)
+            with self.assertRaises(ImportError) as cm:
+                mi.interactive_column(FakeVis(), FakeSurf())
+        importlib.reload(mi)
+        self.assertIn("pip install ipywidgets", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
