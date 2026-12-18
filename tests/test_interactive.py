@@ -11,18 +11,27 @@ import numpy as np  # noqa: E402
 
 
 class FakeVis:
-    """Minimal stand-in for ats_xdmf.VisFile after loadMesh(columnar=True)."""
+    """Stand-in for ats_xdmf.VisFile after loadMesh(columnar=True).
 
-    def __init__(self, n_t=5, n_z=4, data=None, columnar=True):
+    Shapes match the real class: with one column, structuredOrdering drops
+    the column axis, so centroids is (n_z, 3) and getArray is (n_t, n_z);
+    with several columns they are (n_col, n_z, 3) and (n_t, n_col, n_z).
+    columnar=False mimics loadMesh() without ordering (map is None).
+    """
+
+    def __init__(self, n_t=5, n_z=4, data=None, columnar=True, n_col=1):
         self.times = np.linspace(0, 2, n_t)
         z = np.arange(n_z) + 0.5
         xyz = np.stack([np.zeros(n_z), np.zeros(n_z), z], -1)
-        self.centroids = xyz[None] if columnar else xyz
-        if data is None:
-            sat = np.linspace(0.7, 1.0, n_t * n_z)
-            data = {"saturation_liquid": sat.reshape(n_t, 1, n_z)
-                    if columnar else sat.reshape(n_t, n_z)}
-        self._d = data
+        sat = np.linspace(0.7, 1.0, n_t * n_z).reshape(n_t, n_z)
+        if columnar and n_col > 1:
+            self.centroids = np.stack([xyz + [i, 0, 0] for i in range(n_col)])
+            sat = np.stack([sat + 0.01 * i for i in range(n_col)], axis=1)
+            self.map = np.arange(n_col * n_z).reshape(n_col, n_z)
+        else:
+            self.centroids = xyz
+            self.map = np.arange(n_z) if columnar else None
+        self._d = data if data is not None else {"saturation_liquid": sat}
 
     def getArray(self, name):
         if name not in self._d:
@@ -65,7 +74,7 @@ class TestColumnCore(unittest.TestCase):
         vis = FakeVis()
         fig, artists = draw_column(vis, FakeSurf())
         update_column(artists, 3)
-        values = vis.getArray("saturation_liquid")[:, 0, :]
+        values = vis.getArray("saturation_liquid")
         np.testing.assert_allclose(artists["profile"].get_xdata(), values[3])
         self.assertEqual(artists["marker"].get_xdata()[0], vis.times[3])
         title = artists["title"].get_text()
@@ -104,7 +113,7 @@ class TestColumnCore(unittest.TestCase):
 
     def test_constant_variable_pads_xlim(self):
         from modvis.interactive import draw_column
-        data = {"saturation_liquid": np.ones((5, 1, 4))}
+        data = {"saturation_liquid": np.ones((5, 4))}
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             fig, artists = draw_column(FakeVis(data=data))
@@ -126,6 +135,21 @@ class TestColumnCore(unittest.TestCase):
             draw_column(FakeVis(), col_ind=3)
         self.assertIn("1 column", str(cm.exception))
 
+    def test_multi_column_picks_col_ind(self):
+        from modvis.interactive import column_profile
+        vis = FakeVis(n_col=3)
+        z, values = column_profile(vis, col_ind=2)
+        self.assertEqual(values.shape, (5, 4))
+        np.testing.assert_allclose(values, vis.getArray("saturation_liquid")[:, 2, :])
+
+    def test_no_mesh_loaded_raises(self):
+        from modvis.interactive import draw_column
+        vis = FakeVis()
+        del vis.centroids
+        with self.assertRaises(ValueError) as cm:
+            draw_column(vis)
+        self.assertIn("columnar=True", str(cm.exception))
+
 
 class TestSlider(unittest.TestCase):
 
@@ -138,7 +162,7 @@ class TestSlider(unittest.TestCase):
         fig, slider = interactive_column(vis, FakeSurf())
         self.assertEqual(slider.max, 4)
         slider.value = 2
-        values = vis.getArray("saturation_liquid")[:, 0, :]
+        values = vis.getArray("saturation_liquid")
         np.testing.assert_allclose(fig.axes[0].lines[1].get_xdata(), values[2])
 
     def test_missing_ipywidgets_message(self):

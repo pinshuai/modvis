@@ -25,11 +25,16 @@ def column_profile(vis, var="saturation_liquid", col_ind=0):
     values : np.ndarray, shape (n_t, n_z)
         ``var`` in each cell of the column at each output time.
     """
-    centroids = np.asarray(vis.centroids)
-    data = np.asarray(vis.getArray(var))
-    if centroids.ndim != 3 or data.ndim != 3:
+    if getattr(vis, "centroids", None) is None or getattr(vis, "map", None) is None:
         raise ValueError("The subsurface VisFile is not in column order.  Load "
                          "it with vis.loadMesh(columnar=True).")
+    centroids = np.asarray(vis.centroids)
+    data = np.asarray(vis.getArray(var))
+    # With a single column, loadMesh(columnar=True) drops the column axis:
+    # centroids (n_z, 3), data (n_t, n_z).  Put it back.
+    if centroids.ndim == 2:
+        centroids = centroids[None]
+        data = data[:, None, :]
     n_col = centroids.shape[0]
     if not 0 <= col_ind < n_col:
         word = "column" if n_col == 1 else "columns"
