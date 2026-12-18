@@ -115,10 +115,9 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         fig, ax = plt.subplots(1, 1, figsize=(figsize[0] * 0.45, figsize[1]))
         axt = None
 
-    ax.plot(values[0], z, color="0.75", lw=1, drawstyle="steps-mid",
-            label="initial")
+    ax.plot(values[0], z, color="0.75", lw=1, label="initial")
     (profile,) = ax.plot(values[step], z, color="tab:blue", lw=2,
-                         drawstyle="steps-mid", label="current")
+                         label="current")
     ax.set_xlim(xlim if xlim is not None else _limits(values))
     half_dz = 0.5 * abs(z[1] - z[0]) if len(z) > 1 else 0.5
     ax.set_ylim(z.min() - half_dz, z.max() + half_dz)
