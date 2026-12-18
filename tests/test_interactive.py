@@ -1,0 +1,131 @@
+"""Tests for modvis.interactive (column viewer)."""
+
+import unittest
+import warnings
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+
+class FakeVis:
+    """Minimal stand-in for ats_xdmf.VisFile after loadMesh(columnar=True)."""
+
+    def __init__(self, n_t=5, n_z=4, data=None, columnar=True):
+        self.times = np.linspace(0, 2, n_t)
+        z = np.arange(n_z) + 0.5
+        xyz = np.stack([np.zeros(n_z), np.zeros(n_z), z], -1)
+        self.centroids = xyz[None] if columnar else xyz
+        if data is None:
+            sat = np.linspace(0.7, 1.0, n_t * n_z)
+            data = {"saturation_liquid": sat.reshape(n_t, 1, n_z)
+                    if columnar else sat.reshape(n_t, n_z)}
+        self._d = data
+
+    def getArray(self, name):
+        if name not in self._d:
+            raise RuntimeError(f"Variable: {name} is not found")
+        return self._d[name]
+
+
+class FakeSurf:
+    """Surface VisFile stand-in with one cell, no mesh loaded."""
+
+    def __init__(self, n_t=5):
+        self.times = np.linspace(0, 2, n_t)
+        self._d = {"surface-ponded_depth": np.arange(float(n_t)).reshape(n_t, 1)}
+
+    def getArray(self, name):
+        if name not in self._d:
+            raise RuntimeError(f"Variable: {name} is not found")
+        return self._d[name]
+
+
+class TestColumnCore(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_column_profile_shapes(self):
+        from modvis.interactive import column_profile
+        z, values = column_profile(FakeVis())
+        self.assertEqual(z.shape, (4,))
+        self.assertEqual(values.shape, (5, 4))
+
+    def test_draw_two_panels_with_surface(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf())
+        self.assertEqual(len(fig.axes), 2)
+        self.assertEqual(artists["marker"].get_xdata()[0], 0.0)
+
+    def test_update_moves_profile_and_marker(self):
+        from modvis.interactive import draw_column, update_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf())
+        update_column(artists, 3)
+        values = vis.getArray("saturation_liquid")[:, 0, :]
+        np.testing.assert_allclose(artists["profile"].get_xdata(), values[3])
+        self.assertEqual(artists["marker"].get_xdata()[0], vis.times[3])
+        title = artists["title"].get_text()
+        self.assertIn("t = 1.5", title)
+        self.assertIn("d", title)
+
+    def test_xlim_fixed_over_run(self):
+        from modvis.interactive import draw_column, update_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf())
+        before = fig.axes[0].get_xlim()
+        update_column(artists, 4)
+        self.assertEqual(fig.axes[0].get_xlim(), before)
+        values = vis.getArray("saturation_liquid")
+        self.assertLessEqual(before[0], values.min())
+        self.assertGreaterEqual(before[1], values.max())
+
+    def test_rain_tuple_adds_twin_axis(self):
+        from modvis.interactive import draw_column
+        rain = (np.array([0, 0.5, 2]), np.array([3e-6, 0, 0]))
+        fig, artists = draw_column(FakeVis(), FakeSurf(), rain=rain)
+        self.assertEqual(len(fig.axes), 3)
+
+    def test_not_columnar_raises(self):
+        from modvis.interactive import draw_column
+        with self.assertRaises(ValueError) as cm:
+            draw_column(FakeVis(columnar=False))
+        self.assertIn("columnar=True", str(cm.exception))
+
+    def test_surface_length_mismatch_raises(self):
+        from modvis.interactive import draw_column
+        with self.assertRaises(ValueError) as cm:
+            draw_column(FakeVis(n_t=5), FakeSurf(n_t=4))
+        self.assertIn("5", str(cm.exception))
+        self.assertIn("4", str(cm.exception))
+
+    def test_constant_variable_pads_xlim(self):
+        from modvis.interactive import draw_column
+        data = {"saturation_liquid": np.ones((5, 1, 4))}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            fig, artists = draw_column(FakeVis(data=data))
+        xlim = fig.axes[0].get_xlim()
+        self.assertLess(xlim[0], 1.0)
+        self.assertGreater(xlim[1], 1.0)
+        self.assertFalse([w for w in caught if issubclass(w.category, UserWarning)])
+
+    def test_profile_only_when_no_surface(self):
+        from modvis.interactive import draw_column, update_column
+        fig, artists = draw_column(FakeVis())
+        self.assertEqual(len(fig.axes), 1)
+        self.assertIsNone(artists["marker"])
+        update_column(artists, 2)
+
+    def test_col_ind_out_of_range(self):
+        from modvis.interactive import draw_column
+        with self.assertRaises(IndexError) as cm:
+            draw_column(FakeVis(), col_ind=3)
+        self.assertIn("1 column", str(cm.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
