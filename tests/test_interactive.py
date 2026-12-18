@@ -256,5 +256,30 @@ class TestMeshPanel(unittest.TestCase):
         self.assertEqual(len(artists["mesh"].axes.get_xticks()), 0)
 
 
+class TestZlim(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_zlim_zooms_mesh_and_profile(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True,
+                                   zlim=(2, 4))
+        self.assertEqual(artists["profile"].axes.get_ylim(), (2, 4))
+        self.assertEqual(artists["mesh"].axes.get_ylim(), (2, 4))
+
+    def test_zlim_without_mesh(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf(), zlim=(1, 3))
+        self.assertEqual(artists["profile"].axes.get_ylim(), (1, 3))
+
+    def test_zlim_keeps_whole_run_colours(self):
+        from modvis.interactive import draw_column
+        fig, a1 = draw_column(FakeVis(), mesh=True)
+        clim = a1["mesh"].get_clim()
+        fig, a2 = draw_column(FakeVis(), mesh=True, zlim=(3, 4))
+        self.assertEqual(a2["mesh"].get_clim(), clim)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -78,7 +78,7 @@ def _time_unit(vis):
 def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
                 surface_var="surface-ponded_depth", rain=None, xlim=None,
                 xlabel=None, time_unit=None, step=0, figsize=None,
-                mesh=False, cmap="plasma_r"):
+                mesh=False, cmap="plasma_r", zlim=None):
     """Draw the column profile at ``step`` and the linked time series.
 
     Parameters
@@ -112,6 +112,10 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         colour range is the profile's x range, fixed over time.
     cmap : str or Colormap
         Colour map for the mesh panel.
+    zlim : (float, float), optional
+        Elevation range to show, e.g. (7, 10) to zoom in on the top 3 m.
+        Applies to the profile and the mesh panel.  Colours still use the
+        whole run's range.  Default: the whole column.
 
     Returns
     -------
@@ -154,7 +158,8 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
     vlim = tuple(xlim) if xlim is not None else _limits(values)
     ax.set_xlim(vlim)
     half_dz = 0.5 * abs(z[1] - z[0]) if len(z) > 1 else 0.5
-    ax.set_ylim(z.min() - half_dz, z.max() + half_dz)
+    ax.set_ylim(zlim if zlim is not None
+                else (z.min() - half_dz, z.max() + half_dz))
     ax.set_xlabel(xlabel or var)
     ax.legend(loc="lower left", fontsize=8, frameon=False)
 
