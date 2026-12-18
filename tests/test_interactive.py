@@ -178,5 +178,83 @@ class TestSlider(unittest.TestCase):
         self.assertIn("pip install ipywidgets", str(cm.exception))
 
 
+class TestMeshPanel(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_mesh_off_by_default(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf())
+        self.assertEqual(len(fig.axes), 2)
+        self.assertIsNone(artists["mesh"])
+        np.testing.assert_allclose(fig.get_size_inches(), (10, 4))
+
+    def test_mesh_adds_panel_and_colorbar(self):
+        from modvis.interactive import draw_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf(), mesh=True)
+        self.assertEqual(len(fig.axes), 4)
+        np.testing.assert_allclose(fig.get_size_inches(), (12, 4))
+        values = vis.getArray("saturation_liquid")
+        np.testing.assert_allclose(np.ravel(artists["mesh"].get_array()),
+                                   values[0])
+
+    def test_mesh_colour_range_matches_xlim(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True,
+                                   xlim=(0.5, 1.0))
+        self.assertEqual(artists["mesh"].get_clim(), (0.5, 1.0))
+        plt.close("all")
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True)
+        profile_ax = artists["profile"].axes
+        np.testing.assert_allclose(artists["mesh"].get_clim(),
+                                   profile_ax.get_xlim())
+
+    def test_mesh_update_recolours(self):
+        from modvis.interactive import draw_column, update_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf(), mesh=True)
+        update_column(artists, 3)
+        values = vis.getArray("saturation_liquid")
+        np.testing.assert_allclose(np.ravel(artists["mesh"].get_array()),
+                                   values[3])
+
+    def test_mesh_shares_y_and_faces(self):
+        from modvis.interactive import draw_column, _cell_faces
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True)
+        np.testing.assert_allclose(artists["mesh"].axes.get_ylim(),
+                                   artists["profile"].axes.get_ylim())
+        np.testing.assert_allclose(_cell_faces(np.array([0.5, 1.5, 2.5, 3.5])),
+                                   [0, 1, 2, 3, 4])
+        np.testing.assert_allclose(_cell_faces(np.array([3.5, 2.5, 1.5, 0.5])),
+                                   [4, 3, 2, 1, 0])
+        np.testing.assert_allclose(_cell_faces(np.array([2.0])), [1.5, 2.5])
+
+    def test_mesh_without_series(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), mesh=True)
+        self.assertEqual(len(fig.axes), 3)
+
+    def test_mesh_constant_variable(self):
+        from modvis.interactive import draw_column
+        vis = FakeVis(data={"saturation_liquid": np.ones((5, 4))})
+        fig, artists = draw_column(vis, mesh=True)
+        lo, hi = artists["mesh"].get_clim()
+        self.assertLess(lo, hi)
+
+    def test_mesh_colorbar_label(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True,
+                                   xlabel="saturation [-]")
+        cbar = artists["mesh"].colorbar
+        self.assertEqual(cbar.ax.get_ylabel(), "saturation [-]")
+
+    def test_mesh_hides_x_ticks(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=True)
+        self.assertEqual(len(artists["mesh"].axes.get_xticks()), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

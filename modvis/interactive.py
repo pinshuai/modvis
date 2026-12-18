@@ -2,7 +2,8 @@
 
 ``interactive_column`` shows a subsurface variable (e.g. saturation) against
 elevation for one column, with a time slider and a linked time series of
-ponded depth (and rain, if given).  The drawing is plain matplotlib
+ponded depth (and rain, if given).  With ``mesh=True`` the column's cells are
+also drawn as boxes coloured by the variable, with a colourbar.  The drawing is plain matplotlib
 (``draw_column`` / ``update_column``); only the slider needs ipywidgets, which
 is imported when ``interactive_column`` is called.
 
@@ -49,6 +50,20 @@ def surface_series(vis_surface, var="surface-ponded_depth", col_ind=0):
     return data.reshape(data.shape[0], -1)[:, col_ind]
 
 
+def _cell_faces(z):
+    """Cell-face elevations for cell centroids ``z``, length ``len(z) + 1``.
+
+    Faces are the midpoints between centroids; the end faces are half a cell
+    beyond the end centroids.  Exact for evenly spaced layers.  Keeps the
+    order of ``z`` (top-down or bottom-up).
+    """
+    z = np.asarray(z, dtype=float)
+    if len(z) == 1:
+        return np.array([z[0] - 0.5, z[0] + 0.5])
+    mid = 0.5 * (z[1:] + z[:-1])
+    return np.concatenate([[2 * z[0] - mid[0]], mid, [2 * z[-1] - mid[-1]]])
+
+
 def _limits(values):
     lo, hi = float(np.nanmin(values)), float(np.nanmax(values))
     pad = 0.05 * (hi - lo) if hi > lo else 0.05
@@ -62,7 +77,8 @@ def _time_unit(vis):
 
 def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
                 surface_var="surface-ponded_depth", rain=None, xlim=None,
-                xlabel=None, time_unit=None, step=0, figsize=(10, 4)):
+                xlabel=None, time_unit=None, step=0, figsize=None,
+                mesh=False, cmap="plasma_r"):
     """Draw the column profile at ``step`` and the linked time series.
 
     Parameters
@@ -88,7 +104,14 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         Shown in the title.  Default: the VisFile's output time unit, or "d".
     step : int
         Output step to show first.
-    figsize : (float, float)
+    figsize : (float, float), optional
+        Default (10, 4), or (12, 4) with ``mesh=True``.
+    mesh : bool
+        Also draw the column's cells, coloured by ``var``, in a narrow panel
+        left of the profile (width not to scale), with a colourbar.  The
+        colour range is the profile's x range, fixed over time.
+    cmap : str or Colormap
+        Colour map for the mesh panel.
 
     Returns
     -------
@@ -113,22 +136,44 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         rain = (times, surface_series(vis_surface, rain, col_ind))
 
     has_series = surface is not None or rain is not None
-    if has_series:
-        fig, (ax, axt) = plt.subplots(1, 2, figsize=figsize,
-                                      gridspec_kw={"width_ratios": [1, 1.6]})
-    else:
-        fig, ax = plt.subplots(1, 1, figsize=(figsize[0] * 0.45, figsize[1]))
-        axt = None
+    if figsize is None:
+        figsize = (12, 4) if mesh else (10, 4)
+    ratios = ([0.35] if mesh else []) + [1] + ([1.6] if has_series else [])
+    if not has_series:
+        figsize = (figsize[0] * (0.6 if mesh else 0.45), figsize[1])
+    fig, axes = plt.subplots(1, len(ratios), figsize=figsize, squeeze=False,
+                             gridspec_kw={"width_ratios": ratios})
+    axes = list(axes[0])
+    axm = axes.pop(0) if mesh else None
+    ax = axes.pop(0)
+    axt = axes.pop(0) if has_series else None
 
     ax.plot(values[0], z, color="0.75", lw=1, label="initial")
     (profile,) = ax.plot(values[step], z, color="tab:blue", lw=2,
                          label="current")
-    ax.set_xlim(xlim if xlim is not None else _limits(values))
+    vlim = tuple(xlim) if xlim is not None else _limits(values)
+    ax.set_xlim(vlim)
     half_dz = 0.5 * abs(z[1] - z[0]) if len(z) > 1 else 0.5
     ax.set_ylim(z.min() - half_dz, z.max() + half_dz)
     ax.set_xlabel(xlabel or var)
-    ax.set_ylabel("z [m]")
     ax.legend(loc="lower left", fontsize=8, frameon=False)
+
+    cells = None
+    if axm is not None:
+        axm.sharey(ax)
+        cells = axm.pcolormesh(np.array([0.0, 1.0]), _cell_faces(z),
+                               values[step][:, None], cmap=cmap,
+                               vmin=vlim[0], vmax=vlim[1],
+                               # translucent edges: with ~100 cells a solid
+                               # 1-px line would hide the colours
+                               edgecolors=(1, 1, 1, 0.4), linewidth=0.3,
+                               snap=False)
+        axm.set_xticks([])
+        axm.set_ylabel("z [m]")
+        ax.tick_params(labelleft=False)
+        fig.colorbar(cells, ax=axm, label=xlabel or var)
+    else:
+        ax.set_ylabel("z [m]")
 
     marker = None
     if axt is not None:
@@ -148,6 +193,7 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
     title = fig.suptitle(_title(times[step], time_unit))
     fig.tight_layout()
     artists = {"profile": profile, "marker": marker, "title": title,
+               "mesh": cells,
                "values": values, "times": times, "time_unit": time_unit}
     return fig, artists
 
@@ -157,8 +203,10 @@ def _title(t, time_unit):
 
 
 def update_column(artists, step):
-    """Move the profile line, time marker and title to output ``step``."""
+    """Move the profile, mesh colours, time marker and title to ``step``."""
     artists["profile"].set_xdata(artists["values"][step])
+    if artists.get("mesh") is not None:
+        artists["mesh"].set_array(artists["values"][step][:, None])
     t = artists["times"][step]
     if artists["marker"] is not None:
         artists["marker"].set_xdata([t, t])
