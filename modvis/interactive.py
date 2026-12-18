@@ -78,7 +78,8 @@ def _time_unit(vis):
 def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
                 surface_var="surface-ponded_depth", rain=None, xlim=None,
                 xlabel=None, time_unit=None, step=0, figsize=None,
-                mesh=False, cmap="plasma_r", zlim=None):
+                mesh=False, cmap="plasma_r", zlim=None,
+                progressive=False):
     """Draw the column profile at ``step`` and the linked time series.
 
     Parameters
@@ -105,7 +106,7 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
     step : int
         Output step to show first.
     figsize : (float, float), optional
-        Default (10, 4), or (12, 4) with ``mesh=True``.
+        Default (8, 4), or (10, 4) with ``mesh=True``.
     mesh : bool
         Also draw the column's cells, coloured by ``var``, in a narrow panel
         left of the profile (width not to scale), with a colourbar.  The
@@ -116,6 +117,10 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         Elevation range to show, e.g. (7, 10) to zoom in on the top 3 m.
         Applies to the profile and the mesh panel.  Colours still use the
         whole run's range.  Default: the whole column.
+    progressive : bool
+        Draw the ponded depth and rain faint over the whole run, and solid
+        only up to the current time, so they play out with the slider.  The
+        axes keep the whole run's range.
 
     Returns
     -------
@@ -141,8 +146,10 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
 
     has_series = surface is not None or rain is not None
     if figsize is None:
-        figsize = (12, 4) if mesh else (10, 4)
-    ratios = ([0.35] if mesh else []) + [1] + ([1.6] if has_series else [])
+        figsize = (10, 4) if mesh else (8, 4)
+    # the time series is about as wide as the profile (its twin rain axis
+    # labels take room on the right, so give it a little extra)
+    ratios = ([0.35] if mesh else []) + [1] + ([1.15] if has_series else [])
     if not has_series:
         figsize = (figsize[0] * (0.6 if mesh else 0.45), figsize[1])
     fig, axes = plt.subplots(1, len(ratios), figsize=figsize, squeeze=False,
@@ -181,26 +188,58 @@ def draw_column(vis, vis_surface=None, var="saturation_liquid", col_ind=0,
         ax.set_ylabel("z [m]")
 
     marker = None
+    progress = []        # solid "up to now" lines, with their full data
+    progress_data = []
     if axt is not None:
+        t_now = times[step]
         if surface is not None:
-            axt.plot(times, surface, color="k", lw=1.5, label=surface_var)
+            if progressive:
+                axt.plot(times, surface, color="0.8", lw=1.2)
+                (line,) = axt.plot(*_upto(times, surface, t_now), color="k",
+                                   lw=1.5, label=surface_var)
+                progress.append(line)
+                progress_data.append((times, surface, False))
+            else:
+                axt.plot(times, surface, color="k", lw=1.5, label=surface_var)
             axt.set_ylabel(f"{surface_var} [m]")
         axt.set_xlim(times.min(), times.max())
         axt.set_xlabel(f"time [{time_unit}]")
         if rain is not None:
             axr = axt.twinx()
-            axr.plot(np.asarray(rain[0]), np.asarray(rain[1]), color="tab:blue",
-                     lw=1.2, drawstyle="steps-post", label="rain")
+            rain_t, rain_q = np.asarray(rain[0]), np.asarray(rain[1])
+            style = dict(color="tab:blue", lw=1.2, drawstyle="steps-post")
+            if progressive:
+                axr.plot(rain_t, rain_q, alpha=0.3, **style)
+                (line,) = axr.plot(*_upto(rain_t, rain_q, t_now, steps=True),
+                                   label="rain", **style)
+                progress.append(line)
+                progress_data.append((rain_t, rain_q, True))
+            else:
+                axr.plot(rain_t, rain_q, label="rain", **style)
             axr.set_ylabel("rain [m/s]", color="tab:blue")
             axr.tick_params(axis="y", colors="tab:blue")
-        marker = axt.axvline(times[step], color="tab:red", lw=1.5)
+        marker = axt.axvline(t_now, color="tab:red", lw=1.5)
 
     title = fig.suptitle(_title(times[step], time_unit))
     fig.tight_layout()
     artists = {"profile": profile, "marker": marker, "title": title,
-               "mesh": cells,
+               "mesh": cells, "progress": progress,
+               "progress_data": progress_data,
                "values": values, "times": times, "time_unit": time_unit}
     return fig, artists
+
+
+def _upto(x, y, t, steps=False):
+    """The part of the series (x, y) up to time ``t``.
+
+    For a step series (value holds until the next x), the last value is
+    carried on to ``t`` so the solid line ends at the current time.
+    """
+    keep = x <= t
+    x_now, y_now = x[keep], y[keep]
+    if steps and len(x_now) and x_now[-1] < t:
+        x_now, y_now = np.append(x_now, t), np.append(y_now, y_now[-1])
+    return x_now, y_now
 
 
 def _title(t, time_unit):
@@ -213,6 +252,9 @@ def update_column(artists, step):
     if artists.get("mesh") is not None:
         artists["mesh"].set_array(artists["values"][step][:, None])
     t = artists["times"][step]
+    for line, (x, y, steps) in zip(artists.get("progress", []),
+                                   artists.get("progress_data", [])):
+        line.set_data(*_upto(x, y, t, steps))
     if artists["marker"] is not None:
         artists["marker"].set_xdata([t, t])
     artists["title"].set_text(_title(t, artists["time_unit"]))

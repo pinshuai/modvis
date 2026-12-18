@@ -188,14 +188,14 @@ class TestMeshPanel(unittest.TestCase):
         fig, artists = draw_column(FakeVis(), FakeSurf())
         self.assertEqual(len(fig.axes), 2)
         self.assertIsNone(artists["mesh"])
-        np.testing.assert_allclose(fig.get_size_inches(), (10, 4))
+        np.testing.assert_allclose(fig.get_size_inches(), (8, 4))
 
     def test_mesh_adds_panel_and_colorbar(self):
         from modvis.interactive import draw_column
         vis = FakeVis()
         fig, artists = draw_column(vis, FakeSurf(), mesh=True)
         self.assertEqual(len(fig.axes), 4)
-        np.testing.assert_allclose(fig.get_size_inches(), (12, 4))
+        np.testing.assert_allclose(fig.get_size_inches(), (10, 4))
         values = vis.getArray("saturation_liquid")
         np.testing.assert_allclose(np.ravel(artists["mesh"].get_array()),
                                    values[0])
@@ -279,6 +279,81 @@ class TestZlim(unittest.TestCase):
         clim = a1["mesh"].get_clim()
         fig, a2 = draw_column(FakeVis(), mesh=True, zlim=(3, 4))
         self.assertEqual(a2["mesh"].get_clim(), clim)
+
+
+def _width(ax):
+    return ax.get_window_extent().width
+
+
+class TestProgressiveSeries(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_series_width_matches_profile(self):
+        from modvis.interactive import draw_column
+        for mesh in (False, True):
+            fig, artists = draw_column(FakeVis(), FakeSurf(), mesh=mesh,
+                                       rain=(np.array([0, 1, 2]),
+                                             np.array([3e-6, 0, 0])))
+            fig.canvas.draw()
+            w_profile = _width(artists["profile"].axes)
+            w_series = _width(artists["marker"].axes)
+            self.assertAlmostEqual(w_series / w_profile, 1, delta=0.15)
+            plt.close(fig)
+
+    def test_progressive_off_by_default(self):
+        from modvis.interactive import draw_column
+        fig, artists = draw_column(FakeVis(), FakeSurf())
+        self.assertEqual(len(artists["marker"].axes.lines), 2)  # series + marker
+        self.assertEqual(artists["progress"], [])
+
+    def test_progressive_draws_faint_full_and_solid_to_now(self):
+        from modvis.interactive import draw_column
+        vis, surf = FakeVis(), FakeSurf()
+        fig, artists = draw_column(vis, surf, progressive=True, step=2)
+        ax = artists["marker"].axes
+        full = [l for l in ax.lines if len(l.get_xdata()) == len(vis.times)]
+        self.assertEqual(len(full), 1)
+        solid = artists["progress"][0]
+        np.testing.assert_allclose(solid.get_xdata(), vis.times[:3])
+        np.testing.assert_allclose(solid.get_ydata(),
+                                   surf.getArray("surface-ponded_depth")[:3, 0])
+
+    def test_progressive_update_grows_curve(self):
+        from modvis.interactive import draw_column, update_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf(), progressive=True)
+        update_column(artists, 4)
+        np.testing.assert_allclose(artists["progress"][0].get_xdata(),
+                                   vis.times[:5])
+
+    def test_progressive_rain_ends_at_current_time(self):
+        from modvis.interactive import draw_column
+        vis = FakeVis()          # times 0, 0.5, 1, 1.5, 2
+        rain = (np.array([0.0, 1.2, 2.0]), np.array([3.0, 0.0, 0.0]))
+        fig, artists = draw_column(vis, FakeSurf(), rain=rain,
+                                   progressive=True, step=3)   # t = 1.5
+        solid_rain = artists["progress"][1]
+        np.testing.assert_allclose(solid_rain.get_xdata(), [0.0, 1.2, 1.5])
+        np.testing.assert_allclose(solid_rain.get_ydata(), [3.0, 0.0, 0.0])
+        fig, artists = draw_column(vis, FakeSurf(), rain=rain,
+                                   progressive=True, step=1)   # t = 0.5
+        np.testing.assert_allclose(artists["progress"][1].get_xdata(),
+                                   [0.0, 0.5])
+        np.testing.assert_allclose(artists["progress"][1].get_ydata(),
+                                   [3.0, 3.0])
+
+    def test_progressive_axes_fixed_to_whole_run(self):
+        from modvis.interactive import draw_column, update_column
+        vis = FakeVis()
+        fig, artists = draw_column(vis, FakeSurf(), progressive=True)
+        ax = artists["marker"].axes
+        xlim, ylim = ax.get_xlim(), ax.get_ylim()
+        update_column(artists, 4)
+        self.assertEqual(ax.get_xlim(), xlim)
+        self.assertEqual(ax.get_ylim(), ylim)
+        self.assertGreaterEqual(ylim[1], 4.0)   # whole-run max ponded depth
 
 
 if __name__ == "__main__":
